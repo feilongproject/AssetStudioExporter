@@ -18,13 +18,28 @@ public class PlayerSettings : IAssetType, IAssetTypeReader<PlayerSettings>, IAss
     /// 期间的Unity补丁为PlayerSettings新增了下列字段，导致旧模板解析时错位（GetBaseField抛EndOfStreamException）。
     /// 字段名与顺序对照 AssetRipper/TypeTreeDumps 的 release/2021.3.56f2.dump。
     /// </summary>
-    static readonly (string Anchor, string Name, string Type, AssetValueType ValueType)[] LatePatch2021_3Fields =
+    static readonly (string Anchor, string Name, string Type, AssetValueType ValueType, bool Aligned)[] LatePatch2021_3Fields =
     {
-        ("m_ActiveColorSpace",               "unsupportedMSAAFallback",      "int",  AssetValueType.Int32),
-        ("androidFullscreenMode",            "androidAutoRotationBehavior",  "int",  AssetValueType.Int32),
-        ("androidAutoRotationBehavior",      "androidPredictiveBackSupport", "bool", AssetValueType.Bool),
-        ("switchNVNMaxPublicSamplerIDCount", "switchMaxWorkerMultiple",      "int",  AssetValueType.Int32),
-        ("activeInputHandler",               "windowsGamepadBackendHint",    "int",  AssetValueType.Int32),
+        ("m_ActiveColorSpace",               "unsupportedMSAAFallback",      "int",  AssetValueType.Int32, false),
+        ("androidFullscreenMode",            "androidAutoRotationBehavior",  "int",  AssetValueType.Int32, false),
+        ("androidAutoRotationBehavior",      "androidPredictiveBackSupport", "bool", AssetValueType.Bool,  false),
+        ("switchNVNMaxPublicSamplerIDCount", "switchMaxWorkerMultiple",      "int",  AssetValueType.Int32, false),
+        ("activeInputHandler",               "windowsGamepadBackendHint",    "int",  AssetValueType.Int32, false),
+    };
+
+    /// <summary>
+    /// Unity 6000.3.x 后期补丁为 PlayerSettings 新增的字段：
+    /// iOS 温控帧率三项、callOnDisableOnAssetBundleUnload；
+    /// 另外 6000.3.27 的 player 布局在 d3d12DeviceFilterListAsset 与 allowedHttpConnections
+    /// 之间比 classdata 模板多出 4 字节（模板尚未收录的新字段），用占位字段消掉偏移。
+    /// </summary>
+    static readonly (string Anchor, string Name, string Type, AssetValueType ValueType, bool Aligned)[] LatePatch6000_3Fields =
+    {
+        ("preserveFramebufferAlpha",        "adjustIOSFPSUsingThermalState",    "bool", AssetValueType.Bool,  true),
+        ("adjustIOSFPSUsingThermalState",   "thermalStateSeriousIOSFPS",        "int",  AssetValueType.Int32, false),
+        ("thermalStateSeriousIOSFPS",       "thermalStateCriticalIOSFPS",       "int",  AssetValueType.Int32, false),
+        ("runInBackground",                 "callOnDisableOnAssetBundleUnload", "bool", AssetValueType.Bool,  false),
+        ("d3d12DeviceFilterListAsset",      "_unknown6000_3_27",                "int",  AssetValueType.Int32, false),
     };
 
     readonly AssetTypeValueField value;
@@ -63,7 +78,7 @@ public class PlayerSettings : IAssetType, IAssetTypeReader<PlayerSettings>, IAss
             return value;
         }
 
-        PatchTemplate(template);
+        PatchTemplate(template, new UnityVersion(inst.file.Metadata.UnityVersion));
         if (TryMakeValue(template, reader, start, end, out value))
         {
             return value;
@@ -91,9 +106,22 @@ public class PlayerSettings : IAssetType, IAssetTypeReader<PlayerSettings>, IAss
     /// <summary>
     /// 按已知的Unity后期补丁差异，在模板中插入缺失的字段
     /// </summary>
-    static void PatchTemplate(AssetTypeTemplateField template)
+    static void PatchTemplate(AssetTypeTemplateField template, UnityVersion version)
     {
-        foreach (var (anchor, name, type, valueType) in LatePatch2021_3Fields)
+        if (version.major == 2021 && version.minor == 3)
+        {
+            InsertFields(template, LatePatch2021_3Fields);
+        }
+        else if (version.major == 6000 && version.minor == 3)
+        {
+            InsertFields(template, LatePatch6000_3Fields);
+        }
+    }
+
+    static void InsertFields(AssetTypeTemplateField template,
+        (string Anchor, string Name, string Type, AssetValueType ValueType, bool Aligned)[] fields)
+    {
+        foreach (var (anchor, name, type, valueType, aligned) in fields)
         {
             var children = template.Children;
             if (children.Any(c => c.Name == name))
@@ -111,7 +139,7 @@ public class PlayerSettings : IAssetType, IAssetTypeReader<PlayerSettings>, IAss
                 Type = type,
                 ValueType = valueType,
                 IsArray = false,
-                IsAligned = false,
+                IsAligned = aligned,
                 HasValue = true,
                 Children = new List<AssetTypeTemplateField>(),
             });
